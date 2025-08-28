@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vanilla JS Maze Game</title>
+  <style>
+    :root {
+      --bg: #0f1221;
+      --panel: #171a2b;
+      --text: #e7e9f3;
+      --accent: #7cdbff;
+      --accent2: #b6ffb0;
+      --danger: #ff7a7a;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; color: var(--text); background: radial-gradient(1200px 800px at 70% 20%, #1b2143 0%, var(--bg) 60%); }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 16px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap: 12px; margin-bottom: 10px; }
+    h1 { font-size: clamp(20px, 2.4vw, 28px); margin: 0; letter-spacing: .4px; }
+    .hud { display:flex; align-items:center; gap: 10px; flex-wrap: wrap; }
+    .hud .card { background: linear-gradient(180deg, #1b2040, var(--panel)); border: 1px solid #242a4a; padding: 8px 12px; border-radius: 14px; box-shadow: 0 6px 20px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.05); }
+    .hud .value { font-variant-numeric: tabular-nums; font-weight: 700; }
+
+    .controls { display:flex; gap:8px; align-items:center; flex-wrap: wrap; }
+    button { cursor:pointer; border:none; border-radius: 12px; padding: 10px 14px; background: #1f2548; color: var(--text); font-weight:600; letter-spacing:.3px; border:1px solid #2a315c; box-shadow: 0 2px 0 #0b0e1e; transition: transform .06s ease, filter .2s ease; }
+    button:hover { filter: brightness(1.1); }
+    button:active { transform: translateY(1px); }
+    .primary { background: linear-gradient(180deg, #2a6ddd, #1f58b2); border-color: #2a6ddd; }
+    .ghost { background: transparent; }
+
+    .game { position: relative; background: #0c0f22; border-radius: 20px; border: 1px solid #23284a; padding: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.05); }
+    canvas { width: 100%; height: auto; image-rendering: pixelated; display:block; border-radius: 12px; background: #0a0e1f; }
+
+    /* MODIFIED: Position overlay at bottom instead of center */
+    .overlay { 
+      position:absolute; 
+      inset:12px; 
+      display:flex; 
+      align-items:flex-end; /* Changed from center to flex-end */
+      justify-content:center; 
+      pointer-events:none; 
+    }
+    .overlay .banner { 
+      pointer-events:auto; 
+      background: rgba(9,12,30,.86); 
+      border: 1px solid #2a315c; 
+      padding: 18px 22px; 
+      border-radius: 18px; 
+      text-align:center; 
+      backdrop-filter: blur(4px); 
+      box-shadow: 0 12px 40px rgba(0,0,0,.45);
+      margin-bottom: 20px; /* Added margin to give some space from bottom */
+    }
+    .overlay h2 { margin:.2em 0 .1em; font-size: clamp(20px, 2.6vw, 30px); }
+    .overlay p { margin:.3em 0 1em; opacity:.9; }
+
+    .keys { display:grid; gap:6px; grid-template-columns: repeat(3, 42px); justify-content:center; margin-top:10px; }
+    .keys button { width:42px; height:42px; padding:0; font-weight:800; background:#121737; }
+    .keys .up { grid-column: 2 / span 1; }
+
+    footer { opacity:.7; font-size: 12px; margin-top:10px; }
+    a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🧩 Vanilla JS Maze</h1>
+      <div class="hud">
+        <div class="card">Level: <span id="level" class="value">1</span></div>
+        <div class="card">Time: <span id="time" class="value">0.0s</span></div>
+        <div class="card">Best: <span id="best" class="value">—</span></div>
+      </div>
+      <div class="controls">
+        <button id="new" class="primary">New Maze</button>
+        <button id="pause" class="ghost">Pause</button>
+        <button id="bigger" title="Increase maze size">+ Size</button>
+        <button id="smaller" title="Decrease maze size">− Size</button>
+      </div>
+    </header>
+
+    <div class="game">
+      <canvas id="maze" width="960" height="720" aria-label="Maze canvas"></canvas>
+      <div class="overlay" id="overlay" hidden>
+        <div class="banner">
+          <h2 id="bannerTitle">Paused</h2>
+          <p id="bannerText">Press any move key or tap a key to continue.</p>
+          <div class="keys" aria-label="On-screen D-pad">
+            <button class="up" data-dx="0" data-dy="-1">↑</button>
+            <button data-dx="-1" data-dy="0">←</button>
+            <button data-dx="1" data-dy="0">→</button>
+            <button data-dx="0" data-dy="1">↓</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <footer>
+      <p>Use arrow keys / WASD (or tap buttons) to move. Reach the green goal square. Each win grows the maze. "New Maze" regenerates. Works fully offline.</p>
+    </footer>
+  </div>
+
+  <script>
+    // ===== Utility helpers =====
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const randChoice = arr => arr[(Math.random() * arr.length) | 0];
+
+    // ===== Game State =====
+    const canvas = document.getElementById('maze');
+    const ctx = canvas.getContext('2d');
+
+    const ui = {
+      level: document.getElementById('level'),
+      time: document.getElementById('time'),
+      best: document.getElementById('best'),
+      overlay: document.getElementById('overlay'),
+      bannerTitle: document.getElementById('bannerTitle'),
+      bannerText: document.getElementById('bannerText'),
+      btnNew: document.getElementById('new'),
+      btnPause: document.getElementById('pause'),
+      btnBigger: document.getElementById('bigger'),
+      btnSmaller: document.getElementById('smaller'),
+      dpad: null,
+    };
+
+    const KEYDIR = {
+      'ArrowUp': [0,-1], 'KeyW': [0,-1],
+      'ArrowDown': [0,1], 'KeyS': [0,1],
+      'ArrowLeft': [-1,0], 'KeyA': [-1,0],
+      'ArrowRight': [1,0], 'KeyD': [1,0]
+    };
+
+    let state = {
+      cols: 19, rows: 15, // odd numbers nicer
+      cellSize: 32,       // drawing scale, auto-fits by resize()
+      wall: 2,            // wall thickness in pixels (scaled)
+      grid: [],           // cells with bitmask walls
+      start: {x:0,y:0},
+      goal: {x:0,y:0},
+      player: {x:0,y:0},
+      level: 1,
+      paused: false,
+      startedAt: 0,
+      elapsed: 0,
+      best: Number(localStorage.getItem('maze_best') || '0') || null,
+    };
+
+    // ===== Maze Generation (Recursive Backtracker) =====
+    // Bitmask walls: 1=up, 2=right, 4=down, 8=left. Start with all walls (15).
+    const W = {U:1, R:2, D:4, L:8};
+    const DX = { [W.U]:0, [W.R]:1, [W.D]:0, [W.L]:-1 };
+    const DY = { [W.U]:-1,[W.R]:0, [W.D]:1, [W.L]:0 };
+    const OPP = { [W.U]:W.D, [W.R]:W.L, [W.D]:W.U, [W.L]:W.R };
+
+    function carve(cols, rows) {
+      const grid = Array.from({length: rows}, () => Array(cols).fill(15));
+      const visited = Array.from({length: rows}, () => Array(cols).fill(false));
+      const stack = [];
+      const startX = (Math.random()*cols)|0, startY = (Math.random()*rows)|0;
+      let cx = startX, cy = startY;
+      visited[cy][cx] = true;
+      let visitedCount = 1, total = cols*rows;
+
+      while (visitedCount < total) {
+        const dirs = [W.U, W.R, W.D, W.L].filter(d => {
+          const nx = cx + DX[d], ny = cy + DY[d];
+          return nx>=0 && nx<cols && ny>=0 && ny<rows && !visited[ny][nx];
+        });
+        if (dirs.length) {
+          const d = randChoice(dirs);
+          const nx = cx + DX[d], ny = cy + DY[d];
+          grid[cy][cx] &= ~d;
+          grid[ny][nx] &= ~OPP[d];
+          stack.push([cx,cy]);
+          cx = nx; cy = ny; visited[cy][cx]=true; visitedCount++;
+        } else if (stack.length) {
+          [cx,cy] = stack.pop();
+        }
+      }
+      return grid;
+    }
+
+    // ===== Drawing =====
+    function resizeCanvas() {
+      // Fit canvas to container while keeping integer cell size
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const maxW = rect.width - 24; // padding
+      const maxH = (rect.height || 720) - 24;
+      const cellW = Math.floor(maxW / state.cols);
+      const cellH = Math.floor(maxH / state.rows);
+      state.cellSize = clamp(Math.min(cellW, cellH), 18, 48);
+      canvas.width = state.cols * state.cellSize;
+      canvas.height = state.rows * state.cellSize;
+      draw();
+    }
+
+    function drawCell(x,y,mask) {
+      const s = state.cellSize;
+      const w = Math.max(2, Math.floor(state.cellSize * 0.12));
+      ctx.strokeStyle = '#2b356b';
+      ctx.lineWidth = w;
+      const x0 = x*s, y0 = y*s, x1 = x0 + s, y1 = y0 + s;
+      ctx.beginPath();
+      if (mask & W.U) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0); }
+      if (mask & W.R) { ctx.moveTo(x1, y0); ctx.lineTo(x1, y1); }
+      if (mask & W.D) { ctx.moveTo(x0, y1); ctx.lineTo(x1, y1); }
+      if (mask & W.L) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y1); }
+      ctx.stroke();
+    }
+
+    function drawPlayer() {
+      const s = state.cellSize;
+      const pad = Math.floor(s*0.18);
+      const r = Math.floor(s*0.25);
+      const px = state.player.x*s + s/2;
+      const py = state.player.y*s + s/2;
+      // trail glow
+      ctx.shadowColor = '#7cdbff';
+      ctx.shadowBlur = r * 0.8;
+      ctx.fillStyle = '#6ac8ff';
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI*2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      // inner dot
+      ctx.fillStyle = '#b6ffb0';
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(2, r*0.45), 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    function drawGoal() {
+      const s = state.cellSize;
+      const g = state.goal;
+      const pad = Math.floor(s*0.22);
+      const x = g.x*s + pad, y = g.y*s + pad, size = s - pad*2;
+      const grd = ctx.createLinearGradient(x,y,x+size,y+size);
+      grd.addColorStop(0, '#2eea6a');
+      grd.addColorStop(1, '#a8ff8a');
+      ctx.fillStyle = grd;
+      ctx.strokeStyle = '#134d2b';
+      ctx.lineWidth = Math.max(2, Math.floor(s*0.08));
+      ctx.beginPath();
+      ctx.roundRect(x, y, size, size, Math.max(4, s*0.12));
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    function drawBg() {
+      const {width, height} = canvas;
+      const grad = ctx.createLinearGradient(0,0,width,height);
+      grad.addColorStop(0, '#0b1024');
+      grad.addColorStop(1, '#0a0d1f');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0,0,width,height);
+    }
+
+    function draw() {
+      drawBg();
+      for (let y=0; y<state.rows; y++) {
+        for (let x=0; x<state.cols; x++) {
+          drawCell(x,y,state.grid[y][x]);
+        }
+      }
+      drawGoal();
+      drawPlayer();
+    }
+
+    // ===== Gameplay =====
+    function canMove(dx, dy) {
+      const {x,y} = state.player;
+      const cell = state.grid[y][x];
+      if (dx===0 && dy===-1) return !(cell & W.U);
+      if (dx===1 && dy===0) return !(cell & W.R);
+      if (dx===0 && dy===1) return !(cell & W.D);
+      if (dx===-1 && dy===0) return !(cell & W.L);
+      return false;
+    }
+
+    function move(dx, dy) {
+      if (state.paused) return;
+      if (!canMove(dx,dy)) return; 
+      state.player.x += dx; 
+      state.player.y += dy;
+      draw();
+      if (state.player.x === state.goal.x && state.player.y === state.goal.y) {
+        onWin();
+      }
+    }
+
+    function onWin() {
+      const timeTaken = (performance.now() - state.startedAt) / 1000;
+      state.best = state.best ? Math.min(state.best, timeTaken) : timeTaken;
+      localStorage.setItem('maze_best', String(state.best));
+      ui.best.textContent = state.best.toFixed(1) + 's';
+      ui.bannerTitle.textContent = 'Level Complete!';
+      ui.bannerText.textContent = `Time: ${timeTaken.toFixed(2)}s`;
+      showOverlay(true);
+      state.level++;
+      // Increase difficulty next round
+      const addCols = Math.min(6, 2 + Math.floor(state.level/2));
+      const addRows = Math.min(4, 1 + Math.floor(state.level/3));
+      state.cols = clamp(state.cols + addCols, 9, 51);
+      state.rows = clamp(state.rows + addRows, 7, 39);
+    }
+
+    function showOverlay(show) {
+      ui.overlay.hidden = !show;
+    }
+
+    function tick() {
+      if (!state.paused) {
+        const t = (performance.now() - state.startedAt)/1000;
+        ui.time.textContent = t.toFixed(1) + 's';
+      }
+      requestAnimationFrame(tick);
+    }
+
+    function placeStartAndGoal() {
+      // Place far apart: start top-left-ish, goal bottom-right-ish
+      state.start = {x: 0, y: 0};
+      state.goal = {x: state.cols-1, y: state.rows-1};
+      // ensure they are reachable (always true in perfect maze)
+      state.player = {...state.start};
+    }
+
+    function newMaze(keepSize=false) {
+      if (!keepSize) {
+        // nothing extra here; size may already be modified by buttons
+      }
+      state.grid = carve(state.cols, state.rows);
+      placeStartAndGoal();
+      ui.level.textContent = state.level;
+      ui.time.textContent = '0.0s';
+      if (state.best) ui.best.textContent = state.best.toFixed(1) + 's';
+      resizeCanvas();
+      state.startedAt = performance.now();
+      state.paused = false;
+      showOverlay(false);
+      draw();
+    }
+
+    // ===== Input =====
+    addEventListener('keydown', (e) => {
+      const dir = KEYDIR[e.code];
+      if (dir) {
+        e.preventDefault();
+        if (state.paused) togglePause(false);
+        move(dir[0], dir[1]);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        togglePause();
+      }
+    }, {passive:false});
+
+    ui.btnNew.addEventListener('click', () => { state.level = 1; newMaze(true); });
+    ui.btnPause.addEventListener('click', () => togglePause());
+    ui.btnBigger.addEventListener('click', () => { state.cols = clamp(state.cols+2, 9, 81); state.rows = clamp(state.rows+2, 7, 61); newMaze(true); });
+    ui.btnSmaller.addEventListener('click', () => { state.cols = clamp(state.cols-2, 9, 81); state.rows = clamp(state.rows-2, 7, 61); newMaze(true); });
+
+    // On-screen D-pad
+    document.querySelectorAll('.keys button').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const dx = parseInt(btn.dataset.dx,10), dy = parseInt(btn.dataset.dy,10);
+        if (state.paused) togglePause(false);
+        move(dx, dy);
+      });
+    });
+
+    function togglePause(force) {
+      state.paused = typeof force === 'boolean' ? !(!force) : !state.paused;
+      ui.btnPause.textContent = state.paused ? 'Resume' : 'Pause';
+      ui.bannerTitle.textContent = state.paused ? 'Paused' : 'Ready?';
+      ui.bannerText.textContent = state.paused ? 'Press any move key or tap a button to continue.' : 'Use keys or buttons to move.';
+      showOverlay(state.paused);
+      if (!state.paused) {
+        // re-sync timer start to keep elapsed accurate
+        state.startedAt = performance.now() - (parseFloat(ui.time.textContent) * 1000);
+      }
+    }
+
+    // ===== Init =====
+    addEventListener('resize', resizeCanvas);
+    newMaze(true);
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
